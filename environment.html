@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cave Helicopter</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #1a1a1a;
+            overflow: hidden;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+        }
+        canvas {
+            background-color: #F0F4F8;
+            display: block;
+            border-radius: 10px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.1);
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        // --- SETUP ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const CANVAS_WIDTH = 800;
+        const CANVAS_HEIGHT = 600;
+        canvas.width = CANVAS_WIDTH;
+        canvas.height = CANVAS_HEIGHT;
+
+        // --- GAME DESIGN & AESTHETICS ---
+        const COLORS = {
+            BACKGROUND: '#F0F4F8',
+            PLAYER: '#FF6B6B',
+            OBSTACLE: '#34495E',
+            PARTICLE: '#FF6B6B',
+            TEXT_PRIMARY: '#2C3E50',
+            TEXT_SECONDARY: '#95A5A6',
+        };
+
+        // --- GAME STATE ---
+        let gameState = 'start';
+        let score = 0;
+        let highscore = localStorage.getItem('cavecopter_highscore') || 0;
+
+        // --- PHYSICS ---
+        const GRAVITY = 0.0015;
+        const THRUST_FORCE = -0.0035;
+        const HORIZONTAL_SPEED = 2.5;
+
+        // --- HELICOPTER ---
+        const helicopter = {
+            x: CANVAS_WIDTH / 4,
+            y: CANVAS_HEIGHT / 2,
+            width: 40,
+            height: 25,
+            velocityY: 0,
+            scale: 1,
+            rotation: 0,
+            isThrusting: false,
+
+            reset() {
+                this.y = CANVAS_HEIGHT / 2;
+                this.velocityY = 0;
+                this.isThrusting = false;
+                this.scale = 1;
+                this.rotation = 0;
+            },
+
+            update(deltaTime) {
+                const accelerationY = this.isThrusting ? THRUST_FORCE : GRAVITY;
+                this.velocityY += accelerationY * deltaTime;
+                this.y += this.velocityY * deltaTime;
+                if (this.velocityY > 0.4) this.velocityY = 0.4;
+                if (this.velocityY < -0.4) this.velocityY = -0.4;
+
+                this.rotation = this.velocityY * 0.2;
+                if (this.isThrusting) {
+                    this.scale = Math.max(0.9, this.scale - 0.05);
+                } else {
+                    this.scale = Math.min(1.1, this.scale + 0.05);
+                }
+                this.scale += (1 - this.scale) * 0.1;
+            },
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                ctx.rotate(this.rotation);
+                ctx.scale(1, this.scale);
+
+                ctx.fillStyle = COLORS.PLAYER;
+                ctx.beginPath();
+                ctx.roundRect(-this.width / 2, -this.height / 2, this.width, this.height, [10]);
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.roundRect(-this.width / 2 - 15, -this.height / 2 + 8, 15, 8, [5]);
+                ctx.fill();
+
+                ctx.fillStyle = COLORS.OBSTACLE;
+                ctx.fillRect(-5, -this.height / 2 - 5, 10, 5);
+                ctx.fillRect(-15, -this.height / 2 - 5, 30, 2);
+                ctx.restore();
+            }
+        };
+
+        // --- PARTICLE SYSTEM ---
+        let particles = [];
+        class Particle {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.size = Math.random() * 4 + 2;
+                this.life = 1;
+                this.velocityX = -HORIZONTAL_SPEED - (Math.random() * 0.5);
+                this.velocityY = (Math.random() - 0.5) * 0.5;
+            }
+            update() {
+                this.x += this.velocityX;
+                this.y += this.velocityY;
+                this.life -= 0.02;
+            }
+            draw() {
+                ctx.fillStyle = `rgba(255, 107, 107, ${this.life})`;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+        function handleParticles() {
+            if (helicopter.isThrusting) {
+                particles.push(new Particle(helicopter.x - helicopter.width / 2, helicopter.y));
+            }
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                if (particles[i].life <= 0) particles.splice(i, 1);
+            }
+        }
+
+        // --- CAVE ---
+        const cave = {
+            segments: [],
+            segmentWidth: 50,
+            gap: 250,
+            roughness: 0.5,
+
+            reset() {
+                this.segments = [];
+                this.gap = 250;
+                let currentY = CANVAS_HEIGHT / 2;
+                for (let i = 0; i < CANVAS_WIDTH / this.segmentWidth + 5; i++) {
+                    const x = i * this.segmentWidth;
+                    const ceilingHeight = currentY - this.gap / 2;
+                    this.segments.push({ x, ceilingHeight });
+                    currentY += (Math.random() - 0.5) * this.segmentWidth * this.roughness;
+                    if (currentY < this.gap / 2 + 50) currentY = this.gap / 2 + 50;
+                    if (currentY > CANVAS_HEIGHT - this.gap / 2 - 50) currentY = CANVAS_HEIGHT - this.gap / 2 - 50;
+                }
+            },
+
+            update() {
+                this.segments.forEach(seg => seg.x -= HORIZONTAL_SPEED);
+                if (this.segments[0].x < -this.segmentWidth) {
+                    this.segments.shift();
+                    const lastSeg = this.segments[this.segments.length - 1];
+                    const x = lastSeg.x + this.segmentWidth;
+                    let newY = lastSeg.ceilingHeight + this.gap / 2;
+                    newY += (Math.random() - 0.5) * this.segmentWidth * this.roughness;
+                    if (newY < this.gap / 2 + 50) newY = this.gap / 2 + 50;
+                    if (newY > CANVAS_HEIGHT - this.gap / 2 - 50) newY = CANVAS_HEIGHT - this.gap / 2 - 50;
+                    this.segments.push({ x, ceilingHeight: newY - this.gap / 2 });
+                    if (this.gap > 150) this.gap -= 0.1;
+                }
+            },
+
+            draw() {
+                ctx.fillStyle = COLORS.OBSTACLE;
+                ctx.beginPath();
+                ctx.moveTo(-5, 0);
+                this.segments.forEach(seg => ctx.lineTo(seg.x, seg.ceilingHeight));
+                ctx.lineTo(CANVAS_WIDTH + 5, 0);
+                ctx.closePath();
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.moveTo(-5, CANVAS_HEIGHT);
+                this.segments.forEach(seg => ctx.lineTo(seg.x, seg.ceilingHeight + this.gap));
+                ctx.lineTo(CANVAS_WIDTH + 5, CANVAS_HEIGHT);
+                ctx.closePath();
+                ctx.fill();
+            },
+
+            checkCollision() {
+                const heliLeft = helicopter.x - helicopter.width / 2;
+                const heliRight = helicopter.x + helicopter.width / 2;
+                for (let seg of this.segments) {
+                    if (heliRight > seg.x && heliLeft < seg.x + this.segmentWidth) {
+                        const heliTop = helicopter.y - helicopter.height / 2;
+                        const heliBottom = helicopter.y + helicopter.height / 2;
+                        const floorY = seg.ceilingHeight + this.gap;
+                        if (heliTop < seg.ceilingHeight || heliBottom > floorY) return true;
+                    }
+                }
+                if (helicopter.y - helicopter.height / 2 < 0 || helicopter.y + helicopter.height / 2 > CANVAS_HEIGHT) return true;
+                return false;
+            }
+        };
+
+        function resetGame() {
+            helicopter.reset();
+            cave.reset();
+            particles = [];
+            score = 0;
+            gameState = 'playing';
+        }
+
+        function handleGameOver() {
+            gameState = 'gameOver';
+            if (score > highscore) {
+                highscore = score;
+                localStorage.setItem('cavecopter_highscore', highscore);
+            }
+        }
+
+        // --- INPUT ---
+        function handleInputStart(e) {
+            e.preventDefault();
+            if (gameState === 'playing') helicopter.isThrusting = true;
+            else if (gameState === 'start' || gameState === 'gameOver') resetGame();
+        }
+        function handleInputEnd(e) {
+            e.preventDefault();
+            if (gameState === 'playing') helicopter.isThrusting = false;
+        }
+        canvas.addEventListener('mousedown', handleInputStart);
+        canvas.addEventListener('mouseup', handleInputEnd);
+        canvas.addEventListener('touchstart', handleInputStart, { passive: false });
+        canvas.addEventListener('touchend', handleInputEnd, { passive: false });
+        window.addEventListener('keydown', e => { if (e.code === 'Space') handleInputStart(e); });
+        window.addEventListener('keyup', e => { if (e.code === 'Space') handleInputEnd(e); });
+
+        function drawUI() {
+            if (gameState === 'playing') {
+                ctx.font = '32px Helvetica';
+                ctx.fillStyle = COLORS.TEXT_PRIMARY;
+                ctx.textAlign = 'left';
+                ctx.fillText(Math.floor(score), 20, 40);
+            }
+            if (gameState === 'start') {
+                ctx.textAlign = 'center';
+                ctx.font = '60px Helvetica';
+                ctx.fillStyle = COLORS.TEXT_PRIMARY;
+                ctx.fillText('CAVE COPTER', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 40);
+                ctx.font = '24px Helvetica';
+                ctx.fillStyle = COLORS.TEXT_SECONDARY;
+                ctx.fillText('Click or Press Space to Start', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 20);
+            }
+            if (gameState === 'gameOver') {
+                ctx.textAlign = 'center';
+                ctx.fillStyle = 'rgba(240, 244, 248, 0.8)';
+                ctx.beginPath();
+                ctx.roundRect(CANVAS_WIDTH / 2 - 175, CANVAS_HEIGHT / 2 - 100, 350, 200, [15]);
+                ctx.fill();
+                ctx.font = '50px Helvetica';
+                ctx.fillStyle = COLORS.PLAYER;
+                ctx.fillText('Game Over', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 - 40);
+                ctx.font = '24px Helvetica';
+                ctx.fillStyle = COLORS.TEXT_PRIMARY;
+                ctx.fillText(`Score: ${Math.floor(score)}`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 10);
+                ctx.font = '20px Helvetica';
+                ctx.fillStyle = COLORS.TEXT_SECONDARY;
+                ctx.fillText(`Highscore: ${Math.floor(highscore)}`, CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 40);
+                ctx.fillText('Click to Restart', CANVAS_WIDTH / 2, CANVAS_HEIGHT / 2 + 80);
+            }
+        }
+
+        // --- MAIN LOOP ---
+        let lastTime = 0;
+        function gameLoop(timestamp) {
+            const deltaTime = timestamp - lastTime;
+            lastTime = timestamp;
+            if (gameState === 'playing') {
+                helicopter.update(deltaTime);
+                handleParticles();
+                cave.update();
+                score += HORIZONTAL_SPEED * 0.1;
+                if (cave.checkCollision()) handleGameOver();
+            }
+            ctx.clearRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+            cave.draw();
+            particles.forEach(p => p.draw());
+            helicopter.draw();
+            drawUI();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- WEBSOCKET HOOK (이제 gameLoop 이후) ---
+        (() => {
+            const WS_URL = "ws://localhost:8765";
+            let ws = null;
+            let clientConnected = false;
+            let frameCounter = 0;
+
+            function startWS() {
+                ws = new WebSocket(WS_URL);
+                ws.binaryType = "arraybuffer";
+                ws.onopen = () => {
+                    console.log("WS connected to", WS_URL);
+                    clientConnected = true;
+                    ws.send(JSON.stringify({ type: "hello" }));
+                };
+                ws.onmessage = evt => {
+                    try {
+                        const msg = JSON.parse(evt.data);
+                        if (msg.type === "action") helicopter.isThrusting = msg.action === 1;
+                        else if (msg.type === "reset") resetGame();
+                    } catch {}
+                };
+                ws.onclose = () => { clientConnected = false; setTimeout(startWS, 1000); };
+            }
+
+            function sendState() {
+                if (!ws || ws.readyState !== WebSocket.OPEN) return;
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.6);
+                const meta = { type: "state", score: Math.floor(score), gameState, heli: { x: helicopter.x, y: helicopter.y, velocityY: helicopter.velocityY, isThrusting: helicopter.isThrusting }, canvas: { w: CANVAS_WIDTH, h: CANVAS_HEIGHT } };
+                ws.send(JSON.stringify({ type: "meta", meta }));
+                const binary = atob(dataUrl.split(',')[1]);
+                const ab = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i++) ab[i] = binary.charCodeAt(i);
+                ws.send(JSON.stringify({ type: "image_begin", format: "jpeg", length: ab.length }));
+                ws.send(ab.buffer);
+                ws.send(JSON.stringify({ type: "image_end" }));
+                console.log("[WS] Frame sent. Score:", meta.score);
+            }
+
+            const originalGameLoop = gameLoop;
+            gameLoop = function(timestamp) {
+                originalGameLoop(timestamp);
+                frameCounter++;
+                if (clientConnected && frameCounter % 1 === 0) sendState();
+            };
+
+            startWS();
+            window.__sendStateToPython = sendState;
+        })();
+
+        // --- START GAME ---
+        cave.reset();
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>

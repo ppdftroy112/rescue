@@ -1,0 +1,8 @@
+/cavecopter_ws_env.py
+/convert_to_onnx.py
+/environment.py
+/ppo_cavecopter_cnn.zip
+/tb_cavecopter
+/test_model.py
+/train.py
+/__pycache__
